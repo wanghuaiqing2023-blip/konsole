@@ -1,0 +1,11 @@
+--- konsole-25.04.2.orig/desktop/org.kde.konsole.desktop
++++ konsole-25.04.2/desktop/org.kde.konsole.desktop
+@@ -146,7 +146,7 @@ Name[vi]=Konsole
+ Name[wa]=Konsole
+ Name[xh]=Konsole
+ Name[x-test]=xxKonsolexx
+-Name[zh_CN]=Konsole 终端
++Name[zh_CN]=终端
+ Name[zh_TW]=Konsole
+ 
+ GenericName=Terminal
