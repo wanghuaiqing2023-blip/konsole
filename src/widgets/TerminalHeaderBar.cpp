@@ -8,6 +8,7 @@
 
 #include "KonsoleSettings.h"
 #include "ViewProperties.h"
+#include "konsoledebug.h"
 #include "session/SessionController.h"
 #include "terminalDisplay/TerminalDisplay.h"
 #include "widgets/ViewSplitter.h"
@@ -18,6 +19,7 @@
 #include <QDrag>
 #include <QLabel>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
 #include <QSplitter>
@@ -26,8 +28,63 @@
 #include <QTabBar>
 #include <QToolButton>
 
+#include <cstdio>
+
 namespace Konsole
 {
+namespace
+{
+void printDragCoordinates(const char *message, QWidget *header, QWidget *eventWidget, QMouseEvent *event, const QPoint &startDrag, bool includeDelta)
+{
+    const QPoint rootWindowPos = event->globalPosition().toPoint();
+    QWidget *topLevelWindow = header != nullptr ? header->window() : nullptr;
+    const QPoint topLevelWindowPos = topLevelWindow != nullptr ? topLevelWindow->mapFromGlobal(rootWindowPos) : QPoint();
+    const WId nativeWindowId = topLevelWindow != nullptr ? topLevelWindow->winId() : WId();
+    const QPoint localPos = eventWidget != nullptr && header != nullptr ? eventWidget->mapTo(header, event->pos()) : event->pos();
+    const QPoint delta = localPos - startDrag;
+
+    if (includeDelta) {
+        std::fprintf(stderr,
+                     "konsole: %s localPos=(%d,%d) topLevelWindowPos=(%d,%d) rootWindowPos=(%d,%d) startLocalPos=(%d,%d) "
+                     "delta=(%d,%d) manhattanLength=%d nativeWindowId=%llu\n",
+                     message,
+                     localPos.x(),
+                     localPos.y(),
+                     topLevelWindowPos.x(),
+                     topLevelWindowPos.y(),
+                     rootWindowPos.x(),
+                     rootWindowPos.y(),
+                     startDrag.x(),
+                     startDrag.y(),
+                     delta.x(),
+                     delta.y(),
+                     delta.manhattanLength(),
+                     static_cast<unsigned long long>(nativeWindowId));
+    } else {
+        std::fprintf(stderr,
+                     "konsole: %s localPos=(%d,%d) topLevelWindowPos=(%d,%d) rootWindowPos=(%d,%d) nativeWindowId=%llu\n",
+                     message,
+                     localPos.x(),
+                     localPos.y(),
+                     topLevelWindowPos.x(),
+                     topLevelWindowPos.y(),
+                     rootWindowPos.x(),
+                     rootWindowPos.y(),
+                     static_cast<unsigned long long>(nativeWindowId));
+    }
+    std::fflush(stderr);
+
+    if (includeDelta) {
+        qCWarning(KonsoleDebug) << message << "localPos=" << localPos << "topLevelWindowPos=" << topLevelWindowPos << "rootWindowPos=" << rootWindowPos
+                                << "startLocalPos=" << startDrag << "delta=" << delta << "manhattanLength=" << delta.manhattanLength()
+                                << "nativeWindowId=" << static_cast<qulonglong>(nativeWindowId);
+    } else {
+        qCWarning(KonsoleDebug) << message << "localPos=" << localPos << "topLevelWindowPos=" << topLevelWindowPos << "rootWindowPos=" << rootWindowPos
+                                << "nativeWindowId=" << static_cast<qulonglong>(nativeWindowId);
+    }
+}
+}
+
 TerminalHeaderBar::TerminalHeaderBar(QWidget *parent)
     : QWidget(parent)
 {
@@ -40,6 +97,7 @@ TerminalHeaderBar::TerminalHeaderBar(QWidget *parent)
     m_terminalIcon = new QLabel(this);
     m_terminalIcon->setAlignment(Qt::AlignCenter);
     m_terminalIcon->setFixedSize(20, 20);
+    m_terminalIcon->setAttribute(Qt::WA_TransparentForMouseEvents);
 
     m_boxLayout->addWidget(m_terminalIcon);
 
@@ -52,6 +110,7 @@ TerminalHeaderBar::TerminalHeaderBar(QWidget *parent)
         (*statusIcon)->setAlignment(Qt::AlignCenter);
         (*statusIcon)->setFixedSize(20, 20);
         (*statusIcon)->setVisible(false);
+        (*statusIcon)->setAttribute(Qt::WA_TransparentForMouseEvents);
 
         m_boxLayout->addWidget(*statusIcon);
     }
@@ -66,6 +125,7 @@ TerminalHeaderBar::TerminalHeaderBar(QWidget *parent)
 
     m_terminalTitle = new QLabel(this);
     m_terminalTitle->setFont(QApplication::font());
+    m_terminalTitle->setAttribute(Qt::WA_TransparentForMouseEvents);
 
     m_boxLayout->addStretch();
     m_boxLayout->addWidget(m_terminalTitle);
@@ -80,6 +140,7 @@ TerminalHeaderBar::TerminalHeaderBar(QWidget *parent)
     m_toggleExpandedMode->setToolTip(i18nc("@info:tooltip", "Maximize terminal"));
 
     connect(m_toggleExpandedMode, &QToolButton::clicked, this, &TerminalHeaderBar::requestToggleExpansion);
+    m_toggleExpandedMode->installEventFilter(this);
 
     m_boxLayout->addWidget(m_toggleExpandedMode);
 
@@ -91,6 +152,7 @@ TerminalHeaderBar::TerminalHeaderBar(QWidget *parent)
     m_moveToNewTab->setToolTip(i18nc("@info:tooltip", "Move terminal to new tab"));
 
     connect(m_moveToNewTab, &QToolButton::clicked, this, &TerminalHeaderBar::requestMoveToNewTab);
+    m_moveToNewTab->installEventFilter(this);
 
     m_boxLayout->addWidget(m_moveToNewTab);
 
@@ -101,6 +163,7 @@ TerminalHeaderBar::TerminalHeaderBar(QWidget *parent)
     m_closeBtn->setToolTip(i18nc("@info:tooltip", "Close terminal"));
     m_closeBtn->setObjectName(QStringLiteral("close-terminal-button"));
     m_closeBtn->setAutoRaise(true);
+    m_closeBtn->installEventFilter(this);
 
     m_boxLayout->addWidget(m_closeBtn);
 
@@ -229,8 +292,10 @@ void TerminalHeaderBar::mouseMoveEvent(QMouseEvent *ev)
     if (m_toggleExpandedMode->isChecked()) {
         return;
     }
-    auto point = ev->pos() - m_startDrag;
+    const auto point = ev->pos() - m_startDrag;
+    printDragCoordinates("Terminal header drag move", this, this, ev, m_startDrag, true);
     if (point.manhattanLength() > 10) {
+        printDragCoordinates("Starting terminal display drag with X11/root-window coordinates", this, this, ev, m_startDrag, true);
         auto drag = new QDrag(parent());
         auto mimeData = new QMimeData();
         QByteArray payload;
@@ -244,11 +309,38 @@ void TerminalHeaderBar::mouseMoveEvent(QMouseEvent *ev)
 void TerminalHeaderBar::mousePressEvent(QMouseEvent *ev)
 {
     m_startDrag = ev->pos();
+    printDragCoordinates("Terminal header drag press", this, this, ev, m_startDrag, false);
 }
 
 void TerminalHeaderBar::mouseReleaseEvent(QMouseEvent *ev)
 {
     Q_UNUSED(ev)
+}
+
+bool TerminalHeaderBar::eventFilter(QObject *watched, QEvent *event)
+{
+    auto *eventWidget = qobject_cast<QWidget *>(watched);
+    if (eventWidget == nullptr) {
+        return QWidget::eventFilter(watched, event);
+    }
+
+    switch (event->type()) {
+    case QEvent::MouseButtonPress: {
+        auto *mouseEvent = static_cast<QMouseEvent *>(event);
+        m_startDrag = eventWidget->mapTo(this, mouseEvent->pos());
+        printDragCoordinates("Terminal header child drag press", this, eventWidget, mouseEvent, m_startDrag, false);
+        break;
+    }
+    case QEvent::MouseMove: {
+        auto *mouseEvent = static_cast<QMouseEvent *>(event);
+        printDragCoordinates("Terminal header child drag move", this, eventWidget, mouseEvent, m_startDrag, true);
+        break;
+    }
+    default:
+        break;
+    }
+
+    return QWidget::eventFilter(watched, event);
 }
 
 QSize TerminalHeaderBar::minimumSizeHint() const
