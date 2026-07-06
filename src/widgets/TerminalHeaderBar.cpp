@@ -34,6 +34,38 @@ namespace Konsole
 {
 namespace
 {
+void printGlobalMouseEvent(const char *message, QObject *receiver, QMouseEvent *event)
+{
+    auto *receiverWidget = qobject_cast<QWidget *>(receiver);
+    QWidget *topLevelWindow = receiverWidget != nullptr ? receiverWidget->window() : nullptr;
+    const QPoint rootWindowPos = event->globalPosition().toPoint();
+    const QPoint receiverLocalPos = event->pos();
+    const QPoint topLevelWindowPos = topLevelWindow != nullptr ? topLevelWindow->mapFromGlobal(rootWindowPos) : QPoint();
+    const WId nativeWindowId = topLevelWindow != nullptr ? topLevelWindow->winId() : WId();
+    const QByteArray receiverClass = receiver != nullptr ? receiver->metaObject()->className() : "";
+    const QByteArray receiverObjectName = receiver != nullptr ? receiver->objectName().toLocal8Bit() : "";
+
+    std::fprintf(stderr,
+                 "konsole: %s receiverClass=%s receiverObjectName=%s receiverLocalPos=(%d,%d) topLevelWindowPos=(%d,%d) "
+                 "rootWindowPos=(%d,%d) buttons=0x%x nativeWindowId=%llu\n",
+                 message,
+                 receiverClass.constData(),
+                 receiverObjectName.constData(),
+                 receiverLocalPos.x(),
+                 receiverLocalPos.y(),
+                 topLevelWindowPos.x(),
+                 topLevelWindowPos.y(),
+                 rootWindowPos.x(),
+                 rootWindowPos.y(),
+                 static_cast<unsigned int>(event->buttons().toInt()),
+                 static_cast<unsigned long long>(nativeWindowId));
+    std::fflush(stderr);
+
+    qCWarning(KonsoleDebug) << message << "receiverClass=" << receiverClass.constData() << "receiverObjectName=" << receiverObjectName.constData()
+                            << "receiverLocalPos=" << receiverLocalPos << "topLevelWindowPos=" << topLevelWindowPos << "rootWindowPos=" << rootWindowPos
+                            << "buttons=" << event->buttons() << "nativeWindowId=" << static_cast<qulonglong>(nativeWindowId);
+}
+
 void printDragCoordinates(const char *message, QWidget *header, QWidget *eventWidget, QMouseEvent *event, const QPoint &startDrag, bool includeDelta)
 {
     const QPoint rootWindowPos = event->globalPosition().toPoint();
@@ -88,6 +120,12 @@ void printDragCoordinates(const char *message, QWidget *header, QWidget *eventWi
 TerminalHeaderBar::TerminalHeaderBar(QWidget *parent)
     : QWidget(parent)
 {
+    static bool appMouseFilterInstalled = false;
+    if (!appMouseFilterInstalled) {
+        qApp->installEventFilter(this);
+        appMouseFilterInstalled = true;
+    }
+
     m_boxLayout = new QBoxLayout(QBoxLayout::LeftToRight);
     m_boxLayout->setSpacing(0);
     m_boxLayout->setContentsMargins(0, 0, 0, 0);
@@ -319,8 +357,26 @@ void TerminalHeaderBar::mouseReleaseEvent(QMouseEvent *ev)
 
 bool TerminalHeaderBar::eventFilter(QObject *watched, QEvent *event)
 {
+    switch (event->type()) {
+    case QEvent::MouseButtonPress:
+        printGlobalMouseEvent("Konsole global mouse press", watched, static_cast<QMouseEvent *>(event));
+        break;
+    case QEvent::MouseMove: {
+        auto *mouseEvent = static_cast<QMouseEvent *>(event);
+        if (mouseEvent->buttons().testFlag(Qt::LeftButton)) {
+            printGlobalMouseEvent("Konsole global left-button mouse move", watched, mouseEvent);
+        }
+        break;
+    }
+    default:
+        break;
+    }
+
     auto *eventWidget = qobject_cast<QWidget *>(watched);
     if (eventWidget == nullptr) {
+        return QWidget::eventFilter(watched, event);
+    }
+    if (eventWidget != m_toggleExpandedMode && eventWidget != m_moveToNewTab && eventWidget != m_closeBtn) {
         return QWidget::eventFilter(watched, event);
     }
 
