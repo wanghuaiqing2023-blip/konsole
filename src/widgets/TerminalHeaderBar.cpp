@@ -357,19 +357,21 @@ void TerminalHeaderBar::mouseReleaseEvent(QMouseEvent *ev)
 
 bool TerminalHeaderBar::eventFilter(QObject *watched, QEvent *event)
 {
-    switch (event->type()) {
-    case QEvent::MouseButtonPress:
-        printGlobalMouseEvent("Konsole global mouse press", watched, static_cast<QMouseEvent *>(event));
-        break;
-    case QEvent::MouseMove: {
-        auto *mouseEvent = static_cast<QMouseEvent *>(event);
-        if (mouseEvent->buttons().testFlag(Qt::LeftButton)) {
-            printGlobalMouseEvent("Konsole global left-button mouse move", watched, mouseEvent);
+    if (watched != nullptr && watched->objectName() == QLatin1String("sessionToolbar")) {
+        switch (event->type()) {
+        case QEvent::MouseButtonPress:
+            printGlobalMouseEvent("Konsole sessionToolbar mouse press", watched, static_cast<QMouseEvent *>(event));
+            break;
+        case QEvent::MouseMove: {
+            auto *mouseEvent = static_cast<QMouseEvent *>(event);
+            if (mouseEvent->buttons().testFlag(Qt::LeftButton)) {
+                printGlobalMouseEvent("Konsole sessionToolbar left-button mouse move", watched, mouseEvent);
+            }
+            break;
         }
-        break;
-    }
-    default:
-        break;
+        default:
+            break;
+        }
     }
 
     auto *eventWidget = qobject_cast<QWidget *>(watched);
